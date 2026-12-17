@@ -14,17 +14,59 @@ typedef _Float16 gw_h2 __attribute__((ext_vector_type(2)));
 typedef float gw_f8 __attribute__((ext_vector_type(8)));
 typedef float gw_f4 __attribute__((ext_vector_type(4)));   // (HIP's float4 copies through memcpy, which kept a staged
                                                            // copy in scratch: a store that waits for the load)
+__device__ __forceinline__ unsigned gwf16_bits(_Float16 h) { return (unsigned) __builtin_bit_cast(unsigned short, h); }
+__device__ __forceinline__ _Float16 gwf16_from_bits(unsigned s) { return __builtin_bit_cast(_Float16, (unsigned short) (s & 0xFFFFu)); }
+__device__ __forceinline__ unsigned gwf16_lane() {
+#if defined(__HIP_DEVICE_COMPILE__)
+    return (unsigned) __lane_id();
+#else
+    return threadIdx.x & 31u;
+#endif
+}
 __device__ __forceinline__ gw_f8 gw_mma(gw_h16 a, gw_h16 b, gw_f8 c) {
 #if defined(STRATA_GDN_WMMA)
     return __builtin_amdgcn_wmma_f32_16x16x16_f16_w32(a, b, c);
 #else
-    (void) a; (void) b; (void) c;
-    __builtin_trap();   // not a gfx11 device pass: the runtime gate never launches it
+    // gfx9 (gfx906/gfx90c): no matrix cores.  The same 16x16x16 accumulate, in scalar form, on the wave32
+    // layouts this file documents: lane l carries A row l & 15 (a[k] = A[l & 15][k], k = 0..15, both halves
+    // alike) and B column l & 15 (b[k] = B[k][l & 15]); the accumulator lane l carries C[2v + (l >> 4)][l & 15].
+    // So C[row][col] is a dot product of the row carried by lane row and the column carried by lane col:
+    // the two operands are gathered with wave shuffles (DPP), which gfx9 has, and accumulated in FP32.
+    const unsigned lane = gwf16_lane(), hi = lane >> 4, col = lane & 15u;
+    gw_f8 r = c;
+#pragma unroll
+    for (int v = 0; v < 8; ++v) {
+        const unsigned arow = (2u * v + hi) & 15u;
+        float acc = r[v];
+#pragma unroll
+        for (int k = 0; k < 16; ++k) {
+            const _Float16 av = gwf16_from_bits(__shfl_sync(0xffffffffu, gwf16_bits(a[k]), arow));
+            const _Float16 bv = gwf16_from_bits(__shfl_sync(0xffffffffu, gwf16_bits(b[k]), col));
+            acc = fmaf((float) av, (float) bv, acc);
+        }
+        r[v] = acc;
+    }
+    return r;
 #endif
 }
 // An accumulator tile (lane l: rows 2v + (l >> 4) for v = 0..7, column l & 15) as a B operand (lane l: column l & 15,
 // rows 0..15, both halves of the wave alike): pairs of rows rounded to FP16 and packed, the other half's pairs fetched
 // across (permlanex16), then interleaved by a byte permute whose selector depends on the lane's half (gw_sel).
+// v_perm needs its selector in an SGPR on gfx9 (DPP): the non-gfx11 pass permutes the bytes with scalar shifts.
+__device__ __forceinline__ unsigned gw_perm(unsigned a, unsigned b, unsigned sel) {
+#if defined(STRATA_GDN_WMMA)
+    return __builtin_amdgcn_perm(a, b, sel);
+#else
+    unsigned r = 0;
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        const unsigned s = (sel >> (4 * i)) & 0xFu;
+        const unsigned src = s < 4u ? ((a >> (8 * s)) & 0xFFu) : ((b >> (8 * (s - 4u))) & 0xFFu);
+        r |= src << (8 * i);
+    }
+    return r;
+#endif
+}
 struct GwSel { unsigned even, odd; };
 __device__ __forceinline__ GwSel gw_sel(int hi) { return hi ? GwSel{0x01000504u, 0x03020706u} : GwSel{0x05040100u, 0x07060302u}; }
 __device__ __forceinline__ gw_h16 gw_acc_to_b(gw_f8 x, GwSel ps) {
@@ -36,10 +78,10 @@ __device__ __forceinline__ gw_h16 gw_acc_to_b(gw_f8 x, GwSel ps) {
 #if defined(STRATA_GDN_WMMA)
         const unsigned other = __builtin_amdgcn_permlanex16(own, own, 0x76543210u, 0xfedcba98u, false, false);
 #else
-        const unsigned other = own;
+        const unsigned other = __shfl_xor_sync(0xffffffffu, own, 16);   // the other half of the wave
 #endif
-        wd[2 * m] = __builtin_amdgcn_perm(other, own, ps.even);
-        wd[2 * m + 1] = __builtin_amdgcn_perm(other, own, ps.odd);
+        wd[2 * m] = gw_perm(other, own, ps.even);
+        wd[2 * m + 1] = gw_perm(other, own, ps.odd);
     }
     return __builtin_bit_cast(gw_h16, wd);
 }
@@ -291,7 +333,11 @@ __global__ void __launch_bounds__(GW_NW * 32) gdn_wmma_scan_kernel(float* __rest
     __asm__ volatile("" ::"v"(touched));
     gw_lds_barrier();
     store_rows((T - 1) / GW_CK * GW_CK);
+#if defined(STRATA_GDN_WMMA)
     __asm__ volatile("" : "+s"(state));   // the state's addresses recomputed here, not kept (spilled) since the start
+#else
+    (void) state;   // gfx9: no SGPR register hint (a VGPR->SGPR copy is not encodable); a pure hint, semantics unchanged
+#endif
 #pragma unroll
     for (int j = 0; j < S / 16; ++j)
 #pragma unroll

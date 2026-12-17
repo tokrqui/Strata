@@ -195,7 +195,7 @@ bool eligible(const strata::TensorInfo& tensor, bool include_ple_key) {
         ".hc_attn_fn.weight", ".hc_ffn_fn.weight",
         ".indexer.attn_q_b.weight", ".indexer.attn_k.weight", ".indexer.proj.weight",
         ".indexer_compressor_gate.weight", ".indexer_compressor_value.weight",
-        ".engram_kv.weight", ".nextn.eh_proj.weight"};
+        ".engram_kv.weight", ".nextn.eh_proj.weight", ".attn_qkv_gate.weight", ".hc_attn_down_inject.weight", ".hc_attn_down.weight"};
     for (const char* suffix : suffixes) if (name.ends_with(suffix)) return true;
     return false;
 }

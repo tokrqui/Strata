@@ -94,6 +94,12 @@ inline hipError_t strata_device_get_attribute(int* v, hipDeviceAttribute_t a, in
     return e;
 }
 #define cudaDeviceGetAttribute strata_device_get_attribute
+#define cudaMemset2DAsync hipMemset2DAsync
+#define cudaDevAttrIntegrated hipDeviceAttributeIntegrated
+#define cudaErrorInvalidValue hipErrorInvalidValue
+#define cudaDevP2PAttrNativeAtomicSupported hipDevP2PAttrNativeAtomicSupported
+#define cudaDeviceGetP2PAttribute hipDeviceGetP2PAttribute
+#define cudaDeviceGetPCIBusId hipDeviceGetPCIBusId
 #define cudaDeviceSynchronize hipDeviceSynchronize
 #define cudaDeviceCanAccessPeer hipDeviceCanAccessPeer
 #define cudaDeviceEnablePeerAccess hipDeviceEnablePeerAccess

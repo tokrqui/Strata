@@ -15,8 +15,26 @@ __device__ __forceinline__ gw_f8 gw_mma12(gw_h8 a, gw_h8 b, gw_f8 c) {
 #if defined(STRATA_GDN_WMMA12)
     return __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a, b, c);
 #else
-    (void) a; (void) b; (void) c;
-    __builtin_trap();   // not a gfx12 device pass: the runtime gate never launches it
+    // gfx9 (gfx906/gfx90c): no matrix cores.  Same accumulate in scalar form on the gfx12 fragment layouts
+    // documented above: lane l carries A[l & 15][8*(l>>4) + j], B[8*(l>>4) + j][l & 15] (j = 0..7) and the
+    // accumulator C[8*(l>>4) + i][l & 15].  A lane keeps only half of its row/column (k = 8hi..8hi+7), so each
+    // dot product gathers the other half of the wave with a shuffle (gfx9 has shuffles, not permlane).
+    const unsigned lane = gwf16_lane(), hi = lane >> 4, col = lane & 15u;
+    gw_f8 r = c;
+#pragma unroll
+    for (int i = 0; i < 8; ++i) {
+        const unsigned arow = (8u * hi + i) & 15u;
+        float acc = r[i];
+#pragma unroll
+        for (int k = 0; k < 16; ++k) {
+            const unsigned j = k & 7u, half = k >> 3;
+            const _Float16 av = gwf16_from_bits(__shfl_sync(0xffffffffu, gwf16_bits(a[j]), arow + 16u * half));
+            const _Float16 bv = gwf16_from_bits(__shfl_sync(0xffffffffu, gwf16_bits(b[j]), col + 16u * half));
+            acc = fmaf((float) av, (float) bv, acc);
+        }
+        r[i] = acc;
+    }
+    return r;
 #endif
 }
 __device__ __forceinline__ gw_h8 gw_acc_to_b12(gw_f8 x) {
@@ -317,7 +335,11 @@ __global__ void __launch_bounds__(GW_NW * 32) gdn_w12_scan_kernel(float* __restr
     __asm__ volatile("" ::"v"(touched));
     gw12_barrier<LB>();
     store_rows((T - 1) / GW_CK * GW_CK);
+#if defined(STRATA_GDN_WMMA12)
     __asm__ volatile("" : "+s"(state));
+#else
+    (void) state;   // gfx9: an "+s" operand needs an SGPR; no VGPR->SGPR copy is encodable. Pure hint.
+#endif
 #pragma unroll
     for (int j = 0; j < S / 16; ++j)
 #pragma unroll

@@ -228,12 +228,56 @@ typedef _Float16 hgw_h2 __attribute__((ext_vector_type(2)));
 typedef float hgw_f8 __attribute__((ext_vector_type(8)));
 typedef float hgw_f4 __attribute__((ext_vector_type(4)));
 
+__device__ __forceinline__ unsigned hgw_bits(_Float16 h) { return (unsigned) __builtin_bit_cast(unsigned short, h); }
+__device__ __forceinline__ _Float16 hgw_from_bits(unsigned s) { return __builtin_bit_cast(_Float16, (unsigned short) (s & 0xFFFFu)); }
+__device__ __forceinline__ unsigned hgw_lane() {
+#if defined(__HIP_DEVICE_COMPILE__)
+    return (unsigned) __lane_id();
+#else
+    return threadIdx.x & 31u;
+#endif
+}
 __device__ __forceinline__ hgw_f8 hgw_mma(hgw_h16 a, hgw_h16 b, hgw_f8 c) {
 #if defined(HALO_GDN_WMMA11)
     return __builtin_amdgcn_wmma_f32_16x16x16_f16_w32(a, b, c);
 #else
-    (void) a; (void) b; (void) c;
-    __builtin_trap();
+    // gfx9 (gfx906/gfx90c): no matrix cores.  Same 16x16x16 FP16 -> FP32 accumulate in scalar form, on the
+    // wave32 layouts this file uses: lane l carries A row l & 15 (a[k] = A[l & 15][k]) and B column l & 15
+    // (b[k] = B[k][l & 15]); the accumulator lane l carries C[2v + (l >> 4)][l & 15].  The two operands of each
+    // dot product are gathered with wave shuffles, which gfx9 has (the DPP/permlanex16 paths above already fall
+    // back to plain scalar permutes and __shfl_xor for this target).
+    const unsigned lane = hgw_lane(), hi = lane >> 4, col = lane & 15u;
+    hgw_f8 r = c;
+#pragma unroll
+    for (int v = 0; v < 8; ++v) {
+        const unsigned arow = (2u * v + hi) & 15u;
+        float acc = r[v];
+#pragma unroll
+        for (int k = 0; k < 16; ++k) {
+            const _Float16 av = hgw_from_bits(__shfl_sync(0xffffffffu, hgw_bits(a[k]), arow));
+            const _Float16 bv = hgw_from_bits(__shfl_sync(0xffffffffu, hgw_bits(b[k]), col));
+            acc = fmaf((float) av, (float) bv, acc);
+        }
+        r[v] = acc;
+    }
+    return r;
+#endif
+}
+// v_perm is a DPP instruction: on gfx9 the selector must sit in an SGPR (illegal VGPR->SGPR copy), so the
+// non-gfx11 pass does the same byte permute with plain scalar shifts.  Nibble s of sel selects a byte from a
+// (s < 4) or from b (s >= 4).
+__device__ __forceinline__ unsigned hgw_perm(unsigned a, unsigned b, unsigned sel) {
+#if defined(HALO_GDN_WMMA11)
+    return __builtin_amdgcn_perm(a, b, sel);
+#else
+    unsigned r = 0;
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        const unsigned s = (sel >> (4 * i)) & 0xFu;
+        const unsigned src = s < 4u ? ((a >> (8 * s)) & 0xFFu) : ((b >> (8 * (s - 4u))) & 0xFFu);
+        r |= src << (8 * i);
+    }
+    return r;
 #endif
 }
 struct HgwSel { unsigned even, odd; };
@@ -247,10 +291,10 @@ __device__ __forceinline__ hgw_h16 hgw_acc_to_b(hgw_f8 x, HgwSel ps) {
 #if defined(HALO_GDN_WMMA11)
         const unsigned other = __builtin_amdgcn_permlanex16(own, own, 0x76543210u, 0xfedcba98u, false, false);
 #else
-        const unsigned other = own;
+        const unsigned other = __shfl_xor_sync(0xffffffffu, own, 16);   // the other half of the wave
 #endif
-        wd[2 * m] = __builtin_amdgcn_perm(other, own, ps.even);
-        wd[2 * m + 1] = __builtin_amdgcn_perm(other, own, ps.odd);
+        wd[2 * m] = hgw_perm(other, own, ps.even);
+        wd[2 * m + 1] = hgw_perm(other, own, ps.odd);
     }
     return __builtin_bit_cast(hgw_h16, wd);
 }
@@ -536,7 +580,11 @@ __global__ void __launch_bounds__(kGwNw * 32) k_halo_gdn_wmma_scan_h16(float* __
     __asm__ volatile("" ::"v"(touched));
     hgw_lds_barrier();
     store_rows((T - 1) / kGwCk * kGwCk);
+#if defined(HALO_GDN_WMMA11)
     __asm__ volatile("" : "+s"(state));
+#else
+    (void) state;   // gfx9: no SGPR register hint (a VGPR->SGPR copy is not encodable); a pure hint, semantics unchanged
+#endif
 #pragma unroll
     for (int j = 0; j < kS / 16; ++j)
 #pragma unroll
