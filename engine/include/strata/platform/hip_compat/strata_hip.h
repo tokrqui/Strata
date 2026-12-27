@@ -69,6 +69,9 @@
 // counterpart constant, so spell it out (the carveout attribute takes an int percentage).
 #define cudaSharedmemCarveoutMaxShared 100
 #define cudaDevAttrMultiProcessorCount hipDeviceAttributeMultiprocessorCount
+#define cudaDevAttrIntegrated hipDeviceAttributeIntegrated
+#define cudaPointerAttributes hipPointerAttribute_t
+#define cudaPointerGetAttributes hipPointerGetAttributes
 #define cudaDevAttrClockRate hipDeviceAttributeClockRate
 #define cudaDevAttrComputeCapabilityMajor hipDeviceAttributeComputeCapabilityMajor
 #define cudaDevAttrComputeCapabilityMinor hipDeviceAttributeComputeCapabilityMinor
@@ -319,3 +322,84 @@ static __device__ __forceinline__ unsigned int strata_byte_perm(unsigned int x, 
 #define __byte_perm(x, y, s) strata_byte_perm((unsigned int) (x), (unsigned int) (y), (unsigned int) (s))
 
 #endif  // device side
+
+// extra cuda->hip mappings found missing by scan on strata-dev (build box)
+#define cudaAccessPolicyWindow hipAccessPolicyWindow
+#define cudaAccessPropertyNormal hipAccessPropertyNormal
+#define cudaAccessPropertyPersisting hipAccessPropertyPersisting
+#define cudaAccessPropertyStreaming hipAccessPropertyStreaming
+#define cudaDeviceAttr hipDeviceAttr
+#define cudaDeviceGetLimit hipDeviceGetLimit
+#define cudaDeviceScheduleAuto hipDeviceScheduleAuto
+#define cudaDeviceSetLimit hipDeviceSetLimit
+#define cudaErrorInvalidConfiguration hipErrorInvalidConfiguration
+#define cudaErrorInvalidDevice hipErrorInvalidDevice
+#define cudaErrorInvalidValue hipErrorInvalidValue
+#define cudaErrorNoDevice hipErrorNoDevice
+#define cudaErrorNotSupported hipErrorNotSupported
+#define cudaErrorUnknown hipErrorUnknown
+#define cudaEventRecordDefault hipEventRecordDefault
+#define cudaEventRecordExternal hipEventRecordExternal
+#define cudaEventRecordWithFlags hipEventRecordWithFlags
+#define cudaExtent hipExtent
+#define cudaFuncAttributes hipFuncAttributes
+#define cudaFuncGetAttributes hipFuncGetAttributes
+#define cudaGetSymbolAddress hipGetSymbolAddress
+#define cudaGraphAddChildGraphNode hipGraphAddChildGraphNode
+#define cudaGraphAddKernelNode hipGraphAddKernelNode
+#define cudaGraphAddMemcpyNode hipGraphAddMemcpyNode
+#define cudaGraphAddNode hipGraphAddNode
+#define cudaGraphCreate hipGraphCreate
+#define cudaGraphDependencyTypeDefault hipGraphDependencyTypeDefault
+#define cudaGraphDependencyTypeProgrammatic hipGraphDependencyTypeProgrammatic
+#define cudaGraphEdgeData hipGraphEdgeData
+#define cudaGraphExecUpdate hipGraphExecUpdate
+#define cudaGraphExecUpdateResult hipGraphExecUpdateResult
+#define cudaGraphExecUpdateSuccess hipGraphExecUpdateSuccess
+#define cudaGraphGetEdges hipGraphGetEdges
+#define cudaGraphInstantiateFlagUseNodePriority hipGraphInstantiateFlagUseNodePriority
+#define cudaGraphInstantiateWithFlags hipGraphInstantiateWithFlags
+#define cudaGraphKernelNodeGetAttribute hipGraphKernelNodeGetAttribute
+#define cudaGraphKernelNodeSetAttribute hipGraphKernelNodeSetAttribute
+#define cudaGraphNodeGetDependencies hipGraphNodeGetDependencies
+#define cudaGraphNodeParams hipGraphNodeParams
+#define cudaKernelNodeAttrValue hipKernelNodeAttrValue
+#define cudaKernelNodeAttributePriority hipKernelNodeAttributePriority
+#define cudaLaunchAttribute hipLaunchAttribute
+#define cudaLimitStackSize hipLimitStackSize
+#define cudaMallocManaged hipMallocManaged
+#define cudaMemLocationTypeDevice hipMemLocationTypeDevice
+#define cudaMemcpy3DParms hipMemcpy3DParms
+#define cudaMemoryType hipMemoryType
+#define cudaMemoryTypeDevice hipMemoryTypeDevice
+#define cudaMemoryTypeHost hipMemoryTypeHost
+#define cudaMemoryTypeManaged hipMemoryTypeManaged
+#define cudaMemset2DAsync hipMemset2DAsync
+#define cudaOccupancyMaxActiveBlocksPerMultiprocessor hipOccupancyMaxActiveBlocksPerMultiprocessor
+#define cudaPitchedPtr hipPitchedPtr
+#define cudaProfilerStart hipProfilerStart
+#define cudaProfilerStop hipProfilerStop
+#define cudaStreamBeginCaptureToGraph hipStreamBeginCaptureToGraph
+#define cudaStreamDefault hipStreamDefault
+#define cudaStreamGetCaptureInfo hipStreamGetCaptureInfo
+#define cudaStreamLegacy hipStreamLegacy
+#define cudaStreamSetCaptureDependencies hipStreamSetCaptureDependencies
+#define cudaStreamUpdateCaptureDependencies hipStreamUpdateCaptureDependencies
+#define cudaThreadExchangeStreamCaptureMode hipThreadExchangeStreamCaptureMode
+
+#if defined(__HIPCC__)
+#ifndef __host__
+#define __host__ __attribute__((host))
+#endif
+#ifndef __device__
+#define __device__ __attribute__((device))
+#endif
+#ifndef __forceinline__
+#define __forceinline__ __inline__ __attribute__((always_inline))
+#endif
+#endif
+
+#if defined(__HIP_DEVICE_COMPILE__)
+#define __builtin_cpu_init() ((void)0)
+#define __builtin_cpu_supports(s) 0
+#endif
