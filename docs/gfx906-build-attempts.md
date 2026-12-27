@@ -42,3 +42,10 @@ Do NOT make hipcc the global CXX. Keep plain clang as CXX/C (x86); x86 builtins 
 Repo-side additions required: the `#define` block in `engine/include/strata/platform/hip_compat/strata_hip.h` (A5) and the attribute guard block (A5). Result (2026-12-27, strata-dev CT 111): build completed - `strata 0.1.96`, geometry q4_lite, binary at /out/build/strata. The two repo-side patch blocks in strata_hip.h (A5 mappings + attribute guards, and the device-pass no-op for x86 cpu builtins) are part of the solution.
 
 Reproducible script: `tools/gfx906-build.sh` in this branch.
+
+## Deploy attempt on strata-exp (CT 110)
+- Binary + rocm runtime on CT 110: `--version` / `--geometry` fine, minimal single-kernel probe executed on the card (gfx906 execution path confirmed from 110).
+- End-to-end generate on the live model (Qwen3.8-Flash-Next GSQ-RCO IQ2_XS) fails at pack load:
+  `native_experts.txt: layer 0 blob is 1510400 B but its formats make 966656`.
+  The head build's native format table (q4_lite geometry, types 22/42) does not match this model's stored IQ2_S blob sizes; the packaged image engine (0.2.18.1) has the matching table and serves the same pack fine. A freshly regenerated pack (terminal/tools/iq_pack.py) produces identical metadata - the mismatch is in the engine build, not in the pack.
+  -> end-to-end on 110 needs either an engine built with the matching geometry/quant table, or the image engine. GPU note: engine on 109 holds ~33/34 GB VRAM, so any real run on 110 also requires an exclusive-card window (single engine per card).
